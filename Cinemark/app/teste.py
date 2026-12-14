@@ -4,9 +4,9 @@ import os
 
 import database
 
-database.DB_catalogo = "DB_teste.db"   # precisa vir ANTES de importar funcoes
-if os.path.exists(database.DB_catalogo):
-    os.remove(database.DB_catalogo)
+database.DB_Catalogo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "DB_teste.db")   # precisa vir ANTES de importar funcoes
+if os.path.exists(database.DB_Catalogo):
+    os.remove(database.DB_Catalogo)
 
 import funcoes_logica as f  # noqa: E402
 
@@ -21,6 +21,11 @@ def checar(descricao, condicao):
 id1 = f.adicionar_titulo("Interestelar", "filme", "assistido", 9.5, 169)
 id2 = f.adicionar_titulo("Dark", "serie", "quero assistir", None, 1500, 3, 26)
 id3 = f.adicionar_titulo("Matrix", "filme", "assistido", 8.5, 136)
+
+print("ID1:", id1)
+print("ID2:", id2)
+print("ID3:", id3)
+
 checar("adicionar retorna id", None not in (id1, id2, id3))
 checar("listar retorna 3 títulos", len(f.listar_titulos()) == 3)
 
@@ -90,5 +95,7 @@ checar("excluir funciona", f.excluir_titulo(id3))
 checar("excluir de novo = False", f.excluir_titulo(id3) is False)
 checar("sobraram 2", len(f.listar_titulos()) == 2)
 
-os.remove(database.DB_catalogo)
+if os.path.exists(database.DB_Catalogo):
+    os.remove(database.DB_Catalogo)
+
 print("\nTudo certo!")
