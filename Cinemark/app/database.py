@@ -1,3 +1,4 @@
+
 """ Conexão com o SQLite"""
 import os
 import sqlite3
@@ -24,10 +25,10 @@ def criar_tabelas():
             nome TEXT NOT NULL,
             tipo TEXT NOT NULL,                 -- Tipo Filme ou Série
             status TEXT NOT NULL,               -- 'Status Assistido' ou 'Quero Assistir'
-            nota REAL                           -- Nota de avaliação do usuário (0 a 10)
+            nota REAL,                          -- Nota de avaliação do usuário (0 a 10)
             duracao_minutos INTEGER,            -- minutos (serie: total) 
             temporadas INTEGER,                 -- quantidade de temporadas (série)
-            episodios INTEGER,                  -- quantidade de episódios (série)
+            episodios INTEGER                   -- quantidade de episódios (série)
         )
         """
     )
@@ -43,8 +44,8 @@ def criar_tabelas():
             nome TEXT NOT NULL,
             foto TEXT,                              -- Caminho para a foto do perfil
             cor_destaque TEXT,                      -- Cor de destaque do perfil
-            membro_desde TEXT,                      -- Data de criação do perfil, ex: 2026-12-01
-
+            membro_desde TEXT                       -- Data de criação do perfil, ex: 2026-12-01
+        )
         """
     )
 
