@@ -810,13 +810,18 @@ def trocar_tela(tela):
     for frame in telas.values():
         frame.place_forget()
 
+    # Atualiza o estilo dos botões
     if tela in botoes_menu:
         atualizar_estilo_botoes(tela)
 
     # Cria a tela somente se ainda não existir
     if tela not in telas:
 
-        frame = ctk.CTkFrame(conteudo, fg_color="transparent")
+        frame = ctk.CTkFrame(
+            conteudo,
+            fg_color="transparent"
+        )
+
         telas[tela] = frame
 
         if tela == "biblioteca":
@@ -828,13 +833,169 @@ def trocar_tela(tela):
         elif tela == "sobre":
             criar_sobre(frame)
 
-    # Exibe a tela solicitada
+    # Exibe a tela selecionada
     telas[tela].place(
         x=0,
         y=0,
         relwidth=1,
         relheight=1
     )
+
+
+def criar_sobre(parent):
+
+    # Título da página
+    titulo = ctk.CTkLabel(
+        parent,
+        text="Sobre",
+        font=("Arial", 28, "bold"),
+        text_color="#FFFFFF"
+    )
+    titulo.place(x=35, y=30)
+
+    subtitulo = ctk.CTkLabel(
+        parent,
+        text="Informações sobre o CineMark",
+        font=("Arial", 13),
+        text_color="#999999"
+    )
+    subtitulo.place(x=38, y=75)
+
+    # Card principal
+    card_principal = ctk.CTkFrame(
+    parent,
+    width=800,
+    height=190,
+    fg_color="#202127",
+    corner_radius=15
+)
+
+    card_principal.place(
+    x=35,
+    y=125,
+    relwidth=0.91
+)
+
+    nome = ctk.CTkLabel(
+        card_principal,
+        text="CineMark",
+        font=("Arial", 34, "bold"),
+        text_color="#D9A441"
+    )
+    nome.place(x=30, y=25)
+
+    versao = ctk.CTkLabel(
+        card_principal,
+        text="VERSÃO 1.0.0",
+        font=("Arial", 11, "bold"),
+        text_color="#AAAAAA"
+    )
+    versao.place(x=32, y=75)
+
+    descricao = ctk.CTkLabel(
+        card_principal,
+        text="Sua coleção de filmes e séries em um só lugar.\n"
+             "Organize, acompanhe e gerencie tudo de forma simples.",
+        font=("Arial", 14),
+        text_color="#DDDDDD",
+        justify="left"
+    )
+    descricao.place(x=32, y=110)
+
+    # Sobre o projeto
+    titulo_projeto = ctk.CTkLabel(
+        parent,
+        text="Sobre o projeto",
+        font=("Arial", 19, "bold"),
+        text_color="#D9A441"
+    )
+    titulo_projeto.place(x=35, y=345)
+
+    texto_projeto = ctk.CTkLabel(
+        parent,
+        text="O CineMark é um aplicativo desktop desenvolvido para "
+             "facilitar\na organização de filmes e séries. "
+             "Com ele, é possível cadastrar,\n"
+             "pesquisar, editar e acompanhar os títulos da sua coleção.",
+        font=("Arial", 13),
+        text_color="#CCCCCC",
+        justify="left"
+    )
+    texto_projeto.place(x=38, y=385)
+
+    # Card de desenvolvedores
+    card_dev = ctk.CTkFrame(
+    parent,
+    width=400,
+    height=125,
+    fg_color="#202127",
+    corner_radius=12
+)
+
+    card_dev.place(
+    x=35,
+    y=475,
+    relwidth=0.43
+)
+
+    titulo_dev = ctk.CTkLabel(
+        card_dev,
+        text="Desenvolvedores",
+        font=("Arial", 16, "bold"),
+        text_color="#D9A441"
+    )
+    titulo_dev.place(x=20, y=15)
+
+    nomes_dev = ctk.CTkLabel(
+        card_dev,
+        text="Gustavo Ferreira\nEmily Vitória",
+        font=("Arial", 13),
+        text_color="#FFFFFF",
+        justify="left"
+    )
+    nomes_dev.place(x=20, y=50)
+
+    # Card de tecnologias
+    card_tec = ctk.CTkFrame(
+    parent,
+    width=400,
+    height=125,
+    fg_color="#202127",
+    corner_radius=12
+)
+
+    card_tec.place(
+    relx=0.51,
+    y=475,
+    relwidth=0.43
+)
+
+    titulo_tec = ctk.CTkLabel(
+        card_tec,
+        text="Tecnologias utilizadas",
+        font=("Arial", 16, "bold"),
+        text_color="#D9A441"
+    )
+    titulo_tec.place(x=20, y=15)
+
+    tecnologias = ctk.CTkLabel(
+        card_tec,
+        text="Python\nCustomTkinter",
+        font=("Arial", 13),
+        text_color="#FFFFFF",
+        justify="left"
+    )
+    tecnologias.place(x=20, y=50)
+
+    # Rodapé
+    rodape = ctk.CTkLabel(
+        parent,
+        text="CineMark © 2026 - Todos os direitos reservados.",
+        font=("Arial", 11),
+        text_color="#666666"
+    )
+    rodape.place(relx=0.5, y=650, anchor="center")
+
 
 
 # ==========================================
@@ -1153,22 +1314,9 @@ def criar_configuracoes(parent):
     )
 
 
-def criar_sobre(parent):
 
-    ctk.CTkLabel(
-        parent,
-        text="Sobre",
-        font=ctk.CTkFont(
-            family="Segoe UI",
-            size=20,
-            weight="bold"
-        ),
-        text_color="white"
-    ).pack(
-        anchor="w",
-        padx=20,
-        pady=20
-    )
+
+
 
 
 # ==========================================
