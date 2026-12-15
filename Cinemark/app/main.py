@@ -1,7 +1,10 @@
-
 import os
 from PIL import Image, ImageTk
 import customtkinter as ctk
+import threading
+import queue
+import api
+import dados
 
 
 # ==========================================
@@ -20,6 +23,11 @@ GENEROS = [
 
 STATUS = ["Todos os Status", "Assistidos", "Não Assistidos"]
 
+COLUNAS = 5
+LOTE = 30
+estado = {"lista": [], "mostrados": 0, "card_w": 160}
+timer_resize = None
+
 FUNDO = "#101114"
 MENU = "#1c1a1a"
 CARD = "#202127"
@@ -27,6 +35,90 @@ DOURADO = "#D9A441"
 
 botoes_menu = {}
 icones_menu = {}
+
+STATUS_TEXTO = {"Assistidos": "Assistido", "Não Assistidos": "Quero assistir"}
+STATUS_COR = {"Assistidos": "#1FA84F", "Não Assistidos": "#E0A020"}
+
+area_cards = None
+
+BIBLIOTECA = dados.carregar()
+
+fila_api = queue.Queue()
+
+CACHE_IMAGENS = {}
+
+# ==========================================
+# CARREGAMENTO
+# ==========================================
+
+def tela_carregamento():
+
+    splash = ctk.CTkToplevel()
+    splash.overrideredirect(True)
+    splash.configure(fg_color="#101114")
+
+    largura = 500
+    altura = 350
+
+    x = (splash.winfo_screenwidth() - largura) // 2
+    y = (splash.winfo_screenheight() - altura) // 2
+
+    splash.geometry(f"{largura}x{altura}+{x}+{y}")
+
+    caminho_logo = os.path.join(
+        PASTA_BASE,
+        "icones",
+        "logo.png"
+    )
+
+    imagem = Image.open(caminho_logo).convert("RGBA")
+    imagem.thumbnail((250, 250))
+
+    logo = ctk.CTkImage(
+        light_image=imagem,
+        dark_image=imagem,
+        size=imagem.size
+    )
+
+    lbl_logo = ctk.CTkLabel(
+        splash,
+        text="",
+        image=logo
+    )
+
+    lbl_logo.place(
+        relx=0.5,
+        rely=0.5,
+        anchor="center"
+    )
+
+    progresso = ctk.CTkProgressBar(
+        splash,
+        width=250,
+        height=5,
+        corner_radius=10,
+        fg_color="#2A2A2A",
+        progress_color="#D9A441"
+    )
+
+    progresso.place(
+        relx=0.5,
+        rely=0.82,
+        anchor="center"
+    )
+
+    progresso.set(0)
+
+    return splash, progresso
+
+
+def animar_progresso():
+
+    valor = progresso.get()
+
+    if valor < 0.9:
+        progresso.set(valor + 0.02)
+        janela.after(50, animar_progresso)
 
 
 # ==========================================
@@ -526,15 +618,22 @@ def abrir_form_titulo():
 
     def salvar():
 
-        print(
-            entry_titulo.get(),
-            menu_tipo.get(),
-            menu_genero.get(),
-            entry_ano.get(),
-            menu_status.get()
-        )
+        titulo = entry_titulo.get().strip()
+
+        if not titulo:
+            return
+
+        BIBLIOTECA.append({
+            "titulo": titulo,
+            "tipo": menu_tipo.get(),
+            "ano": entry_ano.get().strip() or "----",
+            "genero": menu_genero.get(),
+            "status": menu_status.get(),
+            "poster": ""
+        })
 
         form.destroy()
+        dados.salvar(BIBLIOTECA)
 
     ctk.CTkButton(
         form,
@@ -551,6 +650,99 @@ def abrir_form_titulo():
         padx=30,
         pady=(25, 0)
     )
+
+# ==========================================
+# MESCLAR BIBLIOTECA
+# ==========================================
+
+def mesclar_biblioteca(filmes_api, biblioteca_atual):
+
+    existentes = {
+        filme.get("id"): filme
+        for filme in biblioteca_atual
+        if filme.get("id")
+    }
+
+    ids_api = set()
+    resultado = []
+
+    for filme in filmes_api:
+
+        antigo = existentes.get(filme["id"])
+
+        if antigo:
+            filme["status"] = antigo.get(
+                "status",
+                filme["status"]
+            )
+
+        resultado.append(filme)
+        ids_api.add(filme["id"])
+
+    # Preserva títulos cadastrados manualmente
+    # e títulos que não vieram nesta busca.
+    for filme in biblioteca_atual:
+        if filme.get("id") not in ids_api:
+            resultado.append(filme)
+
+    return resultado
+
+
+
+# ==========================================
+# CARREGAR FILMES
+# ==========================================
+
+def carregar_filmes_api():
+
+    try:
+        print("[TMDB] Iniciando busca de filmes...")
+
+        filmes = api.buscar_populares(paginas=1)
+
+        print(f"[TMDB] {len(filmes)} títulos encontrados!")
+
+        fila_api.put(("sucesso", filmes))
+
+    except Exception as erro:
+        print(f"[TMDB] ERRO: {erro}")
+        fila_api.put(("erro", str(erro)))
+
+
+def verificar_resultado_api():
+
+    try:
+        status, resultado = fila_api.get_nowait()
+
+        if status == "sucesso":
+
+            global BIBLIOTECA
+
+            BIBLIOTECA = mesclar_biblioteca(resultado, BIBLIOTECA)
+            dados.salvar(BIBLIOTECA)
+
+            mostrar_cards(BIBLIOTECA)
+
+            print("Filmes carregados com sucesso!")
+
+        else:
+            print("Erro ao carregar filmes:", resultado)
+
+            if not BIBLIOTECA:
+                ctk.CTkLabel(
+                    area_cards,
+                    text="Não foi possível carregar os filmes.\nVerifique sua conexão e a API.",
+                    text_color="white",
+                    font=("Segoe UI", 15)
+                ).pack(pady=40)
+
+    except queue.Empty:
+        pass
+
+    janela.after(100, verificar_resultado_api)
+
+
+
 
 
 # ==========================================
@@ -610,25 +802,39 @@ def atualizar_estilo_botoes(tela_ativa):
             )
 
 
+telas = {}
+
 def trocar_tela(tela):
 
-    for widget in conteudo.winfo_children():
-        widget.destroy()
+    # Esconde a tela atual
+    for frame in telas.values():
+        frame.place_forget()
 
     if tela in botoes_menu:
         atualizar_estilo_botoes(tela)
 
-    if tela == "biblioteca":
+    # Cria a tela somente se ainda não existir
+    if tela not in telas:
 
-        criar_biblioteca(conteudo)
+        frame = ctk.CTkFrame(conteudo, fg_color="transparent")
+        telas[tela] = frame
 
-    elif tela == "configuracoes":
+        if tela == "biblioteca":
+            criar_biblioteca(frame)
 
-        criar_configuracoes(conteudo)
+        elif tela == "configuracoes":
+            criar_configuracoes(frame)
 
-    elif tela == "sobre":
+        elif tela == "sobre":
+            criar_sobre(frame)
 
-        criar_sobre(conteudo)
+    # Exibe a tela solicitada
+    telas[tela].place(
+        x=0,
+        y=0,
+        relwidth=1,
+        relheight=1
+    )
 
 
 # ==========================================
@@ -694,11 +900,225 @@ def botoes_laterais(sidebar):
         botoes_menu[chave] = btn
 
 
+def alternar_status(filme, botao):
+    
+
+    if filme["status"] == "Assistidos":
+        filme["status"] = "Não Assistidos"
+    else:
+        filme["status"] = "Assistidos"
+
+    botao.configure(
+        text=STATUS_TEXTO[filme["status"]],
+        fg_color=STATUS_COR[filme["status"]]
+    )
+
+    dados.salvar(BIBLIOTECA)
+# ==========================================
+# CARDS DOS TÍTULOS
+# ==========================================
+
+
+def criar_card(master, filme, card_w):
+
+    poster_w = card_w - 20
+    poster_h = int(poster_w * 1.45)
+
+    card = ctk.CTkFrame(
+        master,
+        width=card_w,
+        height=poster_h + 105,
+        fg_color=CARD,
+        corner_radius=10
+    )
+    card.pack_propagate(False)
+
+    caminho = os.path.join(
+        PASTA_BASE,
+        filme.get("poster", "")
+    )
+
+    if filme.get("poster") and os.path.exists(caminho):
+
+        chave = (caminho, poster_w, poster_h)
+
+        imagem = CACHE_IMAGENS.get(chave)
+
+        if imagem is None:
+            imagem_pil = Image.open(caminho).convert("RGB")
+
+            imagem = ctk.CTkImage(
+                light_image=imagem_pil,
+                dark_image=imagem_pil,
+                size=(poster_w, poster_h)
+            )
+
+            CACHE_IMAGENS[chave] = imagem
+
+        ctk.CTkLabel(
+            card,
+            text="",
+            image=imagem
+        ).pack(pady=(10, 5))
+
+    else:
+        ctk.CTkLabel(
+            card,
+            text="Sem pôster",
+            width=poster_w,
+            height=poster_h,
+            fg_color="#2A2A2A",
+            corner_radius=8,
+            text_color="#8A8A8A"
+        ).pack(pady=(10, 5))
+
+    ctk.CTkLabel(
+        card,
+        text=filme["titulo"],
+        wraplength=poster_w,
+        anchor="w",
+        justify="left",
+        font=ctk.CTkFont(
+            family="Segoe UI",
+            size=12,
+            weight="bold"
+        ),
+        text_color="white"
+    ).pack(anchor="w", padx=10)
+
+    ctk.CTkLabel(
+        card,
+        text=f'{filme["tipo"]} • {filme["ano"]}',
+        font=ctk.CTkFont(
+            family="Segoe UI",
+            size=11
+        ),
+        text_color="#A0A0A0"
+    ).pack(anchor="w", padx=10)
+
+    botao_status = ctk.CTkButton(
+        card,
+        text=STATUS_TEXTO[filme["status"]],
+        height=22,
+        width=100,
+        corner_radius=11,
+        fg_color=STATUS_COR[filme["status"]],
+        hover_color="#555555",
+        text_color="white",
+        font=ctk.CTkFont(
+            family="Segoe UI",
+            size=11,
+            weight="bold"
+        )
+    )
+
+    botao_status.configure(
+        command=lambda: alternar_status(
+            filme,
+            botao_status
+        )
+    )
+
+    botao_status.pack(
+        anchor="w",
+        padx=10,
+        pady=(5, 0)
+    )
+
+    return card
+
+
+
+def criar_area_cards(parent):
+
+    area = ctk.CTkScrollableFrame(
+        parent,
+        fg_color="transparent",
+        scrollbar_button_color="#2A2A2A",
+        scrollbar_button_hover_color="#3A3A3A"
+    )
+    area.pack(fill="both", expand=True, padx=10, pady=15)
+
+    for coluna in range(COLUNAS):
+        area.grid_columnconfigure(coluna, weight=1, uniform="col")
+
+    return area
+
+
+def calcular_largura_card():
+
+    janela.update_idletasks()
+    largura = area_cards.winfo_width()
+
+    if largura < 200:
+        largura = janela.winfo_width() - 220 - 100
+
+    return max(130, largura // COLUNAS - 20)
+
+
+def desenhar_lote():
+
+    lista = estado["lista"]
+    inicio = estado["mostrados"]
+    fim = min(inicio + LOTE, len(lista))
+
+    for i in range(inicio, fim):
+        criar_card(area_cards, lista[i], estado["card_w"]).grid(
+            row=i // COLUNAS, column=i % COLUNAS, padx=6, pady=6
+        )
+
+    estado["mostrados"] = fim
+
+def mostrar_cards(lista):
+
+    for widget in area_cards.winfo_children():
+        widget.destroy()
+
+    estado["lista"] = lista
+    estado["mostrados"] = 0
+    estado["card_w"] = calcular_largura_card()
+
+    area_cards._parent_canvas.yview_moveto(0)
+    desenhar_lote()
+
+def verificar_scroll():
+
+    try:
+        if area_cards is not None and area_cards.winfo_exists():
+            chegando_no_fim = area_cards._parent_canvas.yview()[1] > 0.85
+            if chegando_no_fim and estado["mostrados"] < len(estado["lista"]):
+                desenhar_lote()
+    except Exception:
+        pass
+
+    janela.after(250, verificar_scroll)
+
+
+def ao_redimensionar(event):
+
+    global timer_resize
+
+    if event.widget is not janela:
+        return
+
+    if timer_resize:
+        janela.after_cancel(timer_resize)
+
+    timer_resize = janela.after(300, refazer_cards)
+
+
+def refazer_cards():
+
+    if area_cards is not None and area_cards.winfo_exists():
+        mostrar_cards(estado["lista"])
+
 # ==========================================
 # TELAS DO APLICATIVO
 # ==========================================
 
 def criar_biblioteca(parent):
+
+    global area_cards
 
     titulo_biblioteca(parent)
 
@@ -709,6 +1129,10 @@ def criar_biblioteca(parent):
     filtro_status = criar_botao_assistidos(barra)
 
     btn_adicionar = botao_adicionar_filme(barra)
+
+    area_cards = criar_area_cards(parent)
+
+    mostrar_cards(BIBLIOTECA)
 
 
 def criar_configuracoes(parent):
@@ -751,6 +1175,8 @@ def criar_sobre(parent):
 # INICIALIZAÇÃO DO APLICATIVO
 # ==========================================
 
+splash, progresso = tela_carregamento()
+
 sidebar = menu_lateral()
 
 foto_lateral(sidebar)
@@ -760,5 +1186,36 @@ botoes_laterais(sidebar)
 conteudo = criar_conteudo()
 
 trocar_tela("biblioteca")
+
+
+def iniciar_carregamento():
+
+    threading.Thread(
+        target=carregar_filmes_api,
+        daemon=True
+    ).start()
+
+    janela.after(100, verificar_resultado_api)
+
+    janela.after(6000, finalizar_splash)
+
+    animar_progresso()
+
+
+def finalizar_splash():
+
+    progresso.set(1)
+
+    splash.destroy()
+    janela.deiconify()
+
+
+janela.withdraw()
+
+janela.after(100, iniciar_carregamento)
+
+janela.bind("<Configure>", ao_redimensionar)
+
+verificar_scroll()
 
 janela.mainloop()
