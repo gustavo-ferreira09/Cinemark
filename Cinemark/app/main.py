@@ -68,7 +68,7 @@ def tela_carregamento():
     caminho_logo = os.path.join(
         PASTA_BASE,
         "icones",
-        "logo.png"
+        "carregamento.png"
     )
 
     imagem = Image.open(caminho_logo).convert("RGBA")
