@@ -160,7 +160,7 @@ def filtrar_titulos(tipo=None, status=None, genero=None):
         condicoes.append("status = ?")
         params.append(normalizar_status(status))
     if genero and genero != "Todos os Gêneros":
-        condicoes.append("genero = ?")
+        condicoes.append("genero = ? COLLATE NOCASE")
         params.append(genero)
     sql = "SELECT * FROM titulos"
     if condicoes:
@@ -292,57 +292,6 @@ def calcular_estatisticas():
         "horas": round((r["minutos"] or 0) / 60, 1),
         "nota_media": round(r["nota_media"], 1) if r["nota_media"] is not None else None
     }
-
-def importar_biblioteca_json(caminho):
-    """Importa títulos do JSON sem duplicar registros existentes."""
-    if not caminho or not os.path.isfile(caminho):
-        return 0
-
-    try:
-        with open(caminho, encoding="utf-8") as f:
-            itens = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return 0
-
-    importados = 0
-
-    for item in itens if isinstance(itens, list) else []:
-        tipo = normalizar_tipo(item.get("tipo"))
-        status = normalizar_status(item.get("status"))
-        nome = str(item.get("titulo", item.get("nome", ""))).strip()
-        api_id = str(item.get("id") or "").strip()
-
-        if not nome or tipo not in TIPOS:
-            continue
-
-        with conectar() as conn:
-            existente = conn.execute(
-                "SELECT id FROM titulos WHERE api_id = ?",
-                (api_id,)
-            ).fetchone() if api_id else None
-
-            if not existente:
-                existente = conn.execute(
-                    "SELECT id FROM titulos WHERE nome = ? COLLATE NOCASE AND tipo = ?",
-                    (nome, tipo)
-                ).fetchone()
-
-        if existente:
-            continue
-
-        resultado = adicionar_titulo(
-            nome, tipo, status,
-            ano=item.get("ano"),
-            genero=item.get("genero"),
-            poster=item.get("poster"),
-            api_id=api_id or None
-        )
-
-        if resultado:
-            importados += 1
-
-    return importados
-
 
 
 
