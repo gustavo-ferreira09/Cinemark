@@ -4,264 +4,294 @@
 Nenhuma função usa print() ou input(): só recebe parâmetros e retorna dados,
 para a interface (customtkinter) chamar e mostrar como quiser.
 """
-import re
+"""Regras e operações do catálogo CineMark, usando SQLite."""
 
+import json
+import os
+import re
 from database import conectar, criar_tabelas
 
 TIPOS = ("filme", "serie")
 STATUS = ("assistido", "quero assistir")
-
-# garante que as tabelas existem assim que o módulo é importado
 criar_tabelas()
 
 
-# ---------------------------------------------------------------- validação
+def normalizar_tipo(tipo):
+    valor = str(tipo or "").strip().lower()
+    if valor in ("filme", "movie"):
+        return "filme"
+    if valor in ("série", "serie", "tv"):
+        return "serie"
+    return valor
+
+
+def normalizar_status(status):
+    valor = str(status or "").strip().lower()
+    if valor in ("assistido", "assistidos"):
+        return "assistido"
+    if valor in ("quero assistir", "não assistido", "nao assistido",
+                 "não assistidos", "nao assistidos"):
+        return "quero assistir"
+    return valor
+
+
+def status_interface(status):
+    return "Assistidos" if normalizar_status(status) == "assistido" else "Não Assistidos"
+
+
+def tipo_interface(tipo):
+    return "Série" if normalizar_tipo(tipo) == "serie" else "Filme"
+
+
+def _para_interface(linha):
+    d = dict(linha)
+    d["id_local"] = d["id"]
+    d["id"] = d.get("api_id") or str(d["id"])
+    d["titulo"] = d.pop("nome")
+    d["tipo"] = tipo_interface(d["tipo"])
+    d["status"] = status_interface(d["status"])
+    d["ano"] = d.get("ano") or "----"
+    d["genero"] = d.get("genero") or "Outros"
+    d["poster"] = d.get("poster") or ""
+    return d
+
+
 def validar_titulo(nome, tipo, status, nota=None, duracao_min=None,
                    temporadas=None, episodios=None, id_titulo=None):
-    """Retorna uma mensagem de erro (str) ou None se estiver tudo certo.
-
-    A interface pode chamar isso para mostrar o motivo ao usuário.
-    temporadas e episodios só valem para séries (em filme são ignorados).
-    id_titulo: informe ao editar, para o título não ser comparado com ele mesmo
-    na checagem de repetidos.
-    """
-    if not nome or not str(nome).strip():
+    nome = str(nome or "").strip()
+    tipo, status = normalizar_tipo(tipo), normalizar_status(status)
+    if not nome:
         return "O nome não pode ficar vazio."
     if tipo not in TIPOS:
-        return f"Tipo inválido. Use: {', '.join(TIPOS)}."
+        return "Tipo inválido. Escolha Filme ou Série."
     if status not in STATUS:
-        return f"Status inválido. Use: {', '.join(STATUS)}."
-    if nota is not None:
-        if not isinstance(nota, (int, float)) or not 0 <= nota <= 10:
-            return "A nota deve ser um número de 0 a 10."
-    if duracao_min is not None:
-        if not isinstance(duracao_min, int) or duracao_min < 0:
-            return "A duração deve ser um número inteiro de minutos (0 ou mais)."
+        return "Status inválido. Escolha Assistido ou Quero assistir."
+    if nota is not None and (not isinstance(nota, (int, float)) or not 0 <= nota <= 10):
+        return "A nota deve ser um número de 0 a 10."
+    if duracao_min is not None and (not isinstance(duracao_min, int) or duracao_min < 0):
+        return "A duração deve ser um número inteiro de minutos (0 ou mais)."
     if tipo == "serie":
-        if temporadas is not None:
-            if not isinstance(temporadas, int) or temporadas < 1:
-                return "Temporadas deve ser um número inteiro de 1 ou mais."
-        if episodios is not None:
-            if not isinstance(episodios, int) or episodios < 1:
-                return "Episódios deve ser um número inteiro de 1 ou mais."
-
-    # não permite o mesmo nome duas vezes no mesmo tipo
-    conn = conectar()
-    repetido = conn.execute(
-        "SELECT id FROM titulos WHERE nome = ? COLLATE NOCASE AND tipo = ? AND id IS NOT ?",
-        (nome.strip(), tipo, id_titulo),
-    ).fetchone()
-    conn.close()
+        if temporadas is not None and (not isinstance(temporadas, int) or temporadas < 1):
+            return "Temporadas deve ser um número inteiro de 1 ou mais."
+        if episodios is not None and (not isinstance(episodios, int) or episodios < 1):
+            return "Episódios deve ser um número inteiro de 1 ou mais."
+    with conectar() as conn:
+        repetido = conn.execute(
+            "SELECT id FROM titulos WHERE nome = ? COLLATE NOCASE AND tipo = ? AND id != COALESCE(?, -1)",
+            (nome, tipo, id_titulo)
+        ).fetchone()
     if repetido:
         return "Já existe um título com esse nome e tipo."
     return None
 
 
-def _so_serie(tipo, temporadas, episodios):
-    """Filme não tem temporadas/episódios: guarda None."""
-    if tipo != "serie":
-        return None, None
-    return temporadas, episodios
-
-
-# -------------------------------------------------------------------- CRUD
 def adicionar_titulo(nome, tipo, status, nota=None, duracao_min=None,
-                     temporadas=None, episodios=None):
-    """Cadastra um filme ou serie. Retorna o id criado, ou None se inválido."""
-    if validar_titulo(nome, tipo, status, nota, duracao_min, temporadas, episodios):
+                     temporadas=None, episodios=None, ano=None, genero=None,
+                     poster=None, api_id=None):
+    tipo, status = normalizar_tipo(tipo), normalizar_status(status)
+    erro = validar_titulo(nome, tipo, status, nota, duracao_min, temporadas, episodios)
+    if erro:
         return None
-    temporadas, episodios = _so_serie(tipo, temporadas, episodios)
-    conn = conectar()
-    cur = conn.execute(
-        "INSERT INTO titulos (nome, tipo, status, nota, duracao_min, temporadas, episodios) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (nome.strip(), tipo, status, nota, duracao_min, temporadas, episodios),
-    )
-    conn.commit()
-    novo_id = cur.lastrowid
-    conn.close()
-    return novo_id
+    with conectar() as conn:
+        cur = conn.execute("""
+            INSERT INTO titulos
+            (api_id, nome, tipo, status, nota, duracao_min, temporadas, episodios, ano, genero, poster)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (api_id, nome.strip(), tipo, status, nota, duracao_min,
+              temporadas if tipo == "serie" else None,
+              episodios if tipo == "serie" else None, ano, genero, poster))
+        return cur.lastrowid
+
+
+def salvar_titulo_api(filme):
+    """Insere ou atualiza dados da TMDB sem sobrescrever status escolhido pelo usuário."""
+    api_id = str(filme.get("id") or "").strip()
+    if not api_id:
+        return None
+    nome = str(filme.get("titulo") or "").strip()
+    tipo = normalizar_tipo(filme.get("tipo"))
+    if not nome or tipo not in TIPOS:
+        return None
+    status = normalizar_status(filme.get("status", "quero assistir"))
+    with conectar() as conn:
+        existente = conn.execute("SELECT id, status FROM titulos WHERE api_id = ?", (api_id,)).fetchone()
+        if existente:
+            conn.execute("""
+                UPDATE titulos SET nome=?, tipo=?, ano=?, genero=?, poster=? WHERE api_id=?
+            """, (nome, tipo, filme.get("ano"), filme.get("genero"),
+                  filme.get("poster") or "", api_id))
+            return existente["id"]
+        cur = conn.execute("""
+            INSERT INTO titulos (api_id, nome, tipo, status, ano, genero, poster)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (api_id, nome, tipo, status, filme.get("ano"), filme.get("genero"),
+              filme.get("poster") or ""))
+        return cur.lastrowid
 
 
 def listar_titulos():
-    """Retorna todos os títulos como lista de dicionários."""
-    conn = conectar()
-    linhas = conn.execute("SELECT * FROM titulos ORDER BY nome COLLATE NOCASE").fetchall()
-    conn.close()
-    return [dict(l) for l in linhas]
+    with conectar() as conn:
+        linhas = conn.execute("SELECT * FROM titulos ORDER BY nome COLLATE NOCASE").fetchall()
+    return [_para_interface(l) for l in linhas]
 
 
 def obter_titulo(id_titulo):
-    """Retorna um título pelo id (dicionário), ou None se não existir.
-
-    Útil para a tela de detalhes e para preencher o formulário de edição.
-    """
-    conn = conectar()
-    linha = conn.execute("SELECT * FROM titulos WHERE id = ?", (id_titulo,)).fetchone()
-    conn.close()
-    return dict(linha) if linha else None
+    with conectar() as conn:
+        linha = conn.execute("SELECT * FROM titulos WHERE id=? OR api_id=?", (id_titulo, str(id_titulo))).fetchone()
+    return _para_interface(linha) if linha else None
 
 
 def pesquisar_titulo(texto):
-    """Procura títulos cujo nome contenha o texto (sem diferenciar maiúsculas)."""
-    conn = conectar()
-    linhas = conn.execute(
-        "SELECT * FROM titulos WHERE nome LIKE ? ORDER BY nome COLLATE NOCASE",
-        (f"%{texto.strip()}%",),
-    ).fetchall()
-    conn.close()
-    return [dict(l) for l in linhas]
+    termo = f"%{str(texto or '').strip()}%"
+    with conectar() as conn:
+        linhas = conn.execute(
+            "SELECT * FROM titulos WHERE nome LIKE ? COLLATE NOCASE ORDER BY nome COLLATE NOCASE",
+            (termo,)
+        ).fetchall()
+    return [_para_interface(l) for l in linhas]
 
 
-def filtrar_titulos(tipo=None, status=None):
-    """Filtra por tipo e/ou status. Filtro None é ignorado."""
-    condicoes = []
-    params = []
-    if tipo:
+def filtrar_titulos(tipo=None, status=None, genero=None):
+    condicoes, params = [], []
+    if tipo and tipo not in ("Todos", "Todos os Tipos"):
         condicoes.append("tipo = ?")
-        params.append(tipo)
-    if status:
+        params.append(normalizar_tipo(tipo))
+    if status and status not in ("Todos", "Todos os Status"):
         condicoes.append("status = ?")
-        params.append(status)
-
+        params.append(normalizar_status(status))
+    if genero and genero != "Todos os Gêneros":
+        condicoes.append("genero = ?")
+        params.append(genero)
     sql = "SELECT * FROM titulos"
     if condicoes:
         sql += " WHERE " + " AND ".join(condicoes)
     sql += " ORDER BY nome COLLATE NOCASE"
-
-    conn = conectar()
-    linhas = conn.execute(sql, params).fetchall()
-    conn.close()
-    return [dict(l) for l in linhas]
+    with conectar() as conn:
+        linhas = conn.execute(sql, params).fetchall()
+    return [_para_interface(l) for l in linhas]
 
 
 def editar_titulo(id_titulo, nome, tipo, status, nota=None, duracao_min=None,
-                  temporadas=None, episodios=None):
-    """Altera todas as informações de um título. Retorna True se alterou."""
-    if validar_titulo(nome, tipo, status, nota, duracao_min, temporadas, episodios, id_titulo):
+                  temporadas=None, episodios=None, ano=None, genero=None, poster=None):
+    tipo, status = normalizar_tipo(tipo), normalizar_status(status)
+    with conectar() as conn:
+        linha = conn.execute("SELECT id FROM titulos WHERE id=? OR api_id=?", (id_titulo, str(id_titulo))).fetchone()
+        if not linha:
+            return False
+        id_local = linha["id"]
+    erro = validar_titulo(nome, tipo, status, nota, duracao_min, temporadas,
+                          episodios, id_local)
+    if erro:
         return False
-    temporadas, episodios = _so_serie(tipo, temporadas, episodios)
-    conn = conectar()
-    cur = conn.execute(
-        "UPDATE titulos SET nome = ?, tipo = ?, status = ?, nota = ?, duracao_min = ?, "
-        "temporadas = ?, episodios = ? WHERE id = ?",
-        (nome.strip(), tipo, status, nota, duracao_min, temporadas, episodios, id_titulo),
-    )
-    conn.commit()
-    alterou = cur.rowcount > 0
-    conn.close()
-    return alterou
+    with conectar() as conn:
+        cur = conn.execute("""
+            UPDATE titulos SET nome=?, tipo=?, status=?, nota=?, duracao_min=?,
+                temporadas=?, episodios=?, ano=?, genero=?, poster=? WHERE id=?
+        """, (nome.strip(), tipo, status, nota, duracao_min,
+              temporadas if tipo == "serie" else None,
+              episodios if tipo == "serie" else None, ano, genero, poster, id_local))
+    return cur.rowcount > 0
 
 
 def excluir_titulo(id_titulo):
-    """Remove um título. Retorna True se existia e foi removido."""
-    conn = conectar()
-    cur = conn.execute("DELETE FROM titulos WHERE id = ?", (id_titulo,))
-    conn.commit()
-    removeu = cur.rowcount > 0
-    conn.close()
-    return removeu
+    with conectar() as conn:
+        cur = conn.execute("DELETE FROM titulos WHERE id=? OR api_id=?", (id_titulo, str(id_titulo)))
+    return cur.rowcount > 0
 
 
 def alterar_status(id_titulo, novo_status=None):
-    """Muda o status de um título.
-
-    Se novo_status for None, alterna entre 'assistido' e 'quero assistir'.
-    Retorna True se alterou.
-    """
-    conn = conectar()
-    linha = conn.execute("SELECT status FROM titulos WHERE id = ?", (id_titulo,)).fetchone()
-    if linha is None:
-        conn.close()
-        return False
-
-    if novo_status is None:
-        novo_status = "quero assistir" if linha["status"] == "assistido" else "assistido"
-    if novo_status not in STATUS:
-        conn.close()
-        return False
-
-    conn.execute("UPDATE titulos SET status = ? WHERE id = ?", (novo_status, id_titulo))
-    conn.commit()
-    conn.close()
+    with conectar() as conn:
+        linha = conn.execute("SELECT id, status FROM titulos WHERE id=? OR api_id=?",
+                             (id_titulo, str(id_titulo))).fetchone()
+        if not linha:
+            return False
+        status = normalizar_status(novo_status) if novo_status is not None else (
+            "quero assistir" if linha["status"] == "assistido" else "assistido")
+        if status not in STATUS:
+            return False
+        conn.execute("UPDATE titulos SET status=? WHERE id=?", (status, linha["id"]))
     return True
 
 
-# ------------------------------------------------------------------ perfil
+def importar_biblioteca_json(caminho):
+    """Importa JSON legado uma única vez, sem duplicar IDs da TMDB."""
+    if not caminho or not os.path.isfile(caminho):
+        return 0
+    with conectar() as conn:
+        if conn.execute("SELECT COUNT(*) FROM titulos").fetchone()[0]:
+            return 0
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            itens = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return 0
+    importados = 0
+    for item in itens if isinstance(itens, list) else []:
+        tipo = normalizar_tipo(item.get("tipo"))
+        status = normalizar_status(item.get("status"))
+        if tipo not in TIPOS:
+            continue
+        resultado = adicionar_titulo(
+            item.get("titulo", item.get("nome", "")), tipo, status,
+            ano=item.get("ano"), genero=item.get("genero"),
+            poster=item.get("poster"), api_id=item.get("id")
+        )
+        if resultado:
+            importados += 1
+    return importados
+
+
 def obter_perfil():
-    """Retorna o perfil como dicionário: {'nome', 'foto', 'cor_destaque'}."""
-    conn = conectar()
-    linha = conn.execute("SELECT nome, foto, cor_destaque, membro_desde FROM perfil WHERE id = 1").fetchone()
-    conn.close()
-    return dict(linha)
+    with conectar() as conn:
+        linha = conn.execute("SELECT nome, foto, cor_destaque, membro_desde FROM perfil WHERE id=1").fetchone()
+    return dict(linha) if linha else None
 
 
 def editar_perfil(nome=None, foto=None, cor_destaque=None):
-    """Altera só os campos informados. Retorna True se salvou, False se inválido.
-
-    foto: caminho do arquivo da imagem. cor_destaque: hex, ex '#1f6aa5'.
-    """
-    campos = []
-    params = []
-
+    campos, params = [], []
     if nome is not None:
         if not nome.strip():
             return False
-        campos.append("nome = ?")
-        params.append(nome.strip())
+        campos.append("nome=?"); params.append(nome.strip())
     if foto is not None:
-        campos.append("foto = ?")
-        params.append(foto)
+        campos.append("foto=?"); params.append(foto)
     if cor_destaque is not None:
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", cor_destaque):
             return False
-        campos.append("cor_destaque = ?")
-        params.append(cor_destaque)
-
+        campos.append("cor_destaque=?"); params.append(cor_destaque)
     if not campos:
         return False
-
-    conn = conectar()
-    conn.execute(f"UPDATE perfil SET {', '.join(campos)} WHERE id = 1", params)
-    conn.commit()
-    conn.close()
+    with conectar() as conn:
+        conn.execute(f"UPDATE perfil SET {', '.join(campos)} WHERE id=1", params)
     return True
 
 
-# ------------------------------------------------------------ estatísticas
 def calcular_estatisticas():
-    """Retorna um dicionário com os números do catálogo.
-
-    horas: soma da duração dos títulos assistidos, em horas.
-    nota_media: média das notas dos assistidos (None se não houver nenhuma).
-    """
-    conn = conectar()
-    r = conn.execute("""
-        SELECT
-            COUNT(*)                                              AS total,
-            SUM(tipo = 'filme')                                   AS filmes,
-            SUM(tipo = 'serie')                                   AS series,
-            SUM(tipo = 'filme' AND status = 'assistido')          AS filmes_assistidos,
-            SUM(tipo = 'serie' AND status = 'assistido')          AS series_assistidas,
-            SUM(status = 'assistido')                             AS assistidos,
-            SUM(status = 'quero assistir')                        AS quero_assistir,
-            SUM(CASE WHEN status = 'assistido'
-                     THEN COALESCE(duracao_min, 0) END)           AS minutos,
-            AVG(CASE WHEN status = 'assistido' THEN nota END)     AS nota_media
-        FROM titulos
-    """).fetchone()
-    conn.close()
+    with conectar() as conn:
+        r = conn.execute("""
+            SELECT COUNT(*) total,
+                   SUM(tipo='filme') filmes,
+                   SUM(tipo='serie') series,
+                   SUM(status='assistido') assistidos,
+                   SUM(status='quero assistir') quero_assistir,
+                   SUM(CASE WHEN tipo='filme' AND status='assistido' THEN 1 ELSE 0 END) filmes_assistidos,
+                   SUM(CASE WHEN tipo='serie' AND status='assistido' THEN 1 ELSE 0 END) series_assistidas,
+                   SUM(CASE WHEN status='assistido' THEN COALESCE(duracao_min,0) ELSE 0 END) minutos,
+                   AVG(CASE WHEN status='assistido' THEN nota END) nota_media
+            FROM titulos
+        """).fetchone()
 
     return {
         "total": r["total"] or 0,
         "filmes": r["filmes"] or 0,
         "series": r["series"] or 0,
-        "filmes_assistidos": r["filmes_assistidos"] or 0,
-        "series_assistidas": r["series_assistidas"] or 0,
         "assistidos": r["assistidos"] or 0,
         "quero_assistir": r["quero_assistir"] or 0,
+        "filmes_assistidos": r["filmes_assistidos"] or 0,
+        "series_assistidas": r["series_assistidas"] or 0,
         "horas": round((r["minutos"] or 0) / 60, 1),
-        "nota_media": round(r["nota_media"], 1) if r["nota_media"] is not None else None,
+        "nota_media": round(r["nota_media"], 1) if r["nota_media"] is not None else None
     }
+
 
 

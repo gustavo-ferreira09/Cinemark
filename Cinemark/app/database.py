@@ -1,71 +1,113 @@
-
-""" Conexão com o SQLite"""
+"""Conexão e estrutura do banco SQLite do CineMark."""
 import os
 import sqlite3
 
-# O banco fica sempre na mesma pasta deste arquivo, não importa de onde
-# o programa seja executado. Assim os dados permanecem após fechar o sistema.
+# Caminho do banco de dados: fica na mesma pasta deste arquivo.
+DB_Catalogo = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "catalogo.db"
+)
 
-DB_Catalogo = os.path.join(os.path.dirname
-(os.path.abspath(__file__)), "catalogo.db")
 
 def conectar():
+    """Abre uma conexão com o banco de dados."""
     conn = sqlite3.connect(DB_Catalogo)
-    conn.row_factory = sqlite3.Row
+    conn.row_factory = sqlite3.Row  # Permite acessar colunas pelo nome.
+    conn.execute("PRAGMA foreign_keys = ON")  # Ativa a validação de chaves estrangeiras.
     return conn
 
 
-""" Criação das tabelas do banco de dados"""
-
 def criar_tabelas():
-    conn = conectar()
-    conn.execute(
-        """ CREATE TABLE IF NOT EXISTS titulos (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nome TEXT NOT NULL,
-            tipo TEXT NOT NULL,                 -- Tipo Filme ou Série
-            status TEXT NOT NULL,               -- 'Status Assistido' ou 'Quero Assistir'
-            nota REAL,                          -- Nota de avaliação do usuário (0 a 10)
-            duracao_min INTEGER,                -- minutos (serie: total)
-            temporadas INTEGER,                 -- quantidade de temporadas (série)
-            episodios INTEGER                   -- quantidade de episódios (série)
-        )
-        """
-    )
+    """Cria as tabelas necessárias e atualiza bancos de versões anteriores."""
+    with conectar() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS titulos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,    -- Identificador interno do título.
+                api_id TEXT UNIQUE,                      -- Identificador do filme/série na API TMDB.
+                nome TEXT NOT NULL,                      -- Nome do filme ou da série.
+                tipo TEXT NOT NULL                       -- Tipo do título: filme ou serie.
+                    CHECK(tipo IN ('filme', 'serie')),
+                status TEXT NOT NULL DEFAULT 'quero assistir' -- Situação escolhida pelo usuário.
+                    CHECK(status IN ('assistido', 'quero assistir')),
+                nota REAL,                               -- Nota de avaliação do usuário (0 a 10).
+                duracao_min INTEGER,                     -- Duração do filme em minutos.
+                temporadas INTEGER,                      -- Quantidade de temporadas (séries).
+                episodios INTEGER,                       -- Quantidade de episódios (séries).
+                ano TEXT,                                -- Ano de lançamento.
+                genero TEXT,                             -- Gênero principal do título.
+                poster TEXT                              -- Caminho local da imagem do pôster.
+            )
+        """)
 
-    colunas = [c["name"] for c in conn.execute("PRAGMA table_info(titulos)")]
+        # Lê as colunas existentes para permitir atualização de bancos antigos.
+        colunas = {
+            coluna["name"]
+            for coluna in conn.execute("PRAGMA table_info(titulos)")
+        }
 
-    # Atualiza o nome da coluna antiga sem perder os dados existentes.
-    if "duracao_min" not in colunas and "duracao_minutos" in colunas:
-        conn.execute("ALTER TABLE titulos RENAME COLUMN duracao_minutos TO duracao_min")
+        # Adiciona colunas novas sem apagar os dados já cadastrados.
+        migracoes = {
+            "api_id": "TEXT",          # ID correspondente na API TMDB.
+            "ano": "TEXT",             # Ano de lançamento.
+            "genero": "TEXT",          # Gênero do título.
+            "poster": "TEXT",          # Caminho do pôster.
+            "temporadas": "INTEGER",   # Total de temporadas.
+            "episodios": "INTEGER",    # Total de episódios.
+            "duracao_min": "INTEGER",  # Duração em minutos.
+        }
 
-    colunas = [c["name"] for c in conn.execute("PRAGMA table_info(titulos)")]
+        for nome_coluna, definicao in migracoes.items():
+            if nome_coluna not in colunas:
+                # Mantém compatibilidade com a antiga coluna duracao_minutos.
+                if nome_coluna == "duracao_min" and "duracao_minutos" in colunas:
+                    conn.execute(
+                        "ALTER TABLE titulos "
+                        "RENAME COLUMN duracao_minutos TO duracao_min"
+                    )
+                else:
+                    conn.execute(
+                        f"ALTER TABLE titulos ADD COLUMN {nome_coluna} {definicao}"
+                    )
 
-    for coluna in ("temporadas", "episodios"):
-        if coluna not in colunas:
-            conn.execute(f"ALTER TABLE titulos ADD COLUMN {coluna} INTEGER")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS perfil (
+                id INTEGER PRIMARY KEY CHECK (id = 1), -- ID fixo: existe apenas um perfil.
+                nome TEXT NOT NULL,                    -- Nome exibido no perfil.
+                foto TEXT,                             -- Caminho da foto do perfil.
+                cor_destaque TEXT,                     -- Cor de destaque em hexadecimal.
+                membro_desde TEXT                      -- Data de criação do perfil.
+            )
+        """)
 
-    conn.execute(
-        """ CREATE TABLE IF NOT EXISTS perfil(
-            id INTEGER PRIMARY KEY CHECK (id = 1),  -- id fixo para garantir que haja apenas um perfil (usuario unico)
-            nome TEXT NOT NULL,
-            foto TEXT,                              -- Caminho para a foto do perfil
-            cor_destaque TEXT,                      -- Cor de destaque do perfil
-            membro_desde TEXT                       -- Data de criação do perfil, ex: 2026-12-01
-        )
-        """
-    )
+        # Verifica se o banco já possui todas as colunas do perfil.
+        colunas_perfil = {
+            coluna["name"]
+            for coluna in conn.execute("PRAGMA table_info(perfil)")
+        }
 
-    colunas_perfil = [c["name"] for c in conn.execute("PRAGMA table_info(perfil)")]
-    if "membro_desde" not in colunas_perfil:
-            conn.execute(f"ALTER TABLE perfil ADD COLUMN membro_desde TEXT")
+        # Adiciona campos do perfil em bancos criados por versões anteriores.
+        migracoes_perfil = {
+            "foto": "TEXT",           # Caminho da imagem do perfil.
+            "cor_destaque": "TEXT",   # Cor escolhida pelo usuário.
+            "membro_desde": "TEXT",   # Data em que o perfil foi criado.
+        }
 
-    conn.execute(
-         " INSERT OR IGNORE INTO perfil (id, nome, foto, cor_destaque, membro_desde)"
-         " VALUES (1, 'Usuário', NULL, '#1f6aa5', date('now'))"
-    )
+        for nome_coluna, definicao in migracoes_perfil.items():
+            if nome_coluna not in colunas_perfil:
+                conn.execute(
+                    f"ALTER TABLE perfil ADD COLUMN {nome_coluna} {definicao}"
+                )
 
-    conn.execute("UPDATE perfil SET membro_desde = date('now') WHERE membro_desde IS NULL")
-    conn.commit()
-    conn.close()
+        # Cria o perfil padrão somente se ele ainda não existir.
+        conn.execute("""
+            INSERT OR IGNORE INTO perfil
+                (id, nome, foto, cor_destaque, membro_desde)
+            VALUES
+                (1, 'Usuário', NULL, '#1f6aa5', date('now'))
+        """)
 
+        # Preenche a data caso o perfil antigo ainda não tenha essa informação.
+        conn.execute("""
+            UPDATE perfil
+            SET membro_desde = date('now')
+            WHERE membro_desde IS NULL
+        """)
